@@ -228,3 +228,14 @@ JMA の天気予報 API では、**必ずしも細分化された area_code が�
 
 以上
 
+
+### 選択日の気温（後方互換の追加フィールド）
+
+`temperature` は選択日の気温予報。なければ `null`。取得できたときは
+`{ temp_min, temp_max, area: {name, code}, report_datetime, kind }`。
+気温は摂氏、未提供の最低・最高は個別に `null`。 `kind` は `short` または `weekly`。
+気象庁の既存予報応答内の短期を優先し、値がなければ同日・同地点の週間を使う。
+釣り場そのものの実測値ではなく、明示した代表予報地点の値。未対応地点や別地点に推測で補完しない。
+既存の `today`、`weekly`、`meta` は変更しない。
+
+検証: `npm run build && node --test tests/*.test.cjs`
