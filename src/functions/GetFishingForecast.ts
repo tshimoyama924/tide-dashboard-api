@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { BlobServiceClient, RestError } from "@azure/storage-blob";
+import { ForecastTemperature, getForecastTemperature } from "../forecast-temperature";
 
 type Station = {
     station_code: string;
@@ -29,6 +30,7 @@ type FishingForecastResponse = {
         forecast_area_code?: string | null;
     };
     date: string;
+    temperature: ForecastTemperature | null;
     tide: {
         hourly_cm: Array<number | null>;
         high: { time: string; height_cm: number }[];
@@ -463,6 +465,7 @@ export async function GetFishingForecast(
                 forecast_area_code: station.forecast_area_code ?? null,
             },
             date,
+            temperature: getForecastTemperature(forecast, station.office_code, station.station_code, date),
             tide: {
                 hourly_cm: tideDay.hourly ?? [],
                 high: (tideDay.highTides ?? []).map((h) => ({ time: h.time, height_cm: h.heightCm })),
