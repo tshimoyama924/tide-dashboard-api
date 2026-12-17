@@ -1,0 +1,105 @@
+name: Azure Functions release
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Publish to production after environment approval (unchecked = build only)'
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: tsuriba-api-production-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'tshimoyama924/tide-dashboard-api' && github.ref == 'refs/heads/main'
+    name: Build and verify release
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build and run tests
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm run build
+          if compgen -G 'tests/*.test.cjs' > /dev/null; then
+            node --test tests/*.test.cjs
+          fi
+      - name: Package only files required at runtime
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/tide-api-release"
+          mkdir -p "$release_dir"
+          cp -r host.json package.json package-lock.json dist "$release_dir/"
+          cd "$release_dir"
+          npm ci --omit=dev --ignore-scripts --no-audit
+          # Azure runs Windows; never publish native dependencies built for Linux.
+          if [[ -n "$(find node_modules -type f -name '*.node' -print -quit)" ]]; then
+            echo 'Native dependencies require a Windows package build.' >&2
+            exit 1
+          fi
+          test -f dist/src/functions/GetFishingForecast.js
+          zip -qr "$GITHUB_WORKSPACE/function.zip" host.json package.json dist node_modules
+          unzip -tq "$GITHUB_WORKSPACE/function.zip"
+          cd "$GITHUB_WORKSPACE"
+          sha256sum function.zip > function.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tide-api-package
+          path: |
+            function.zip
+            function.zip.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    if: inputs.deploy && github.repository == 'tshimoyama924/tide-dashboard-api' && github.ref == 'refs/heads/main'
+    name: Deploy to existing Azure production app
+    needs: package
+    environment:
+      name: production
+      url: https://api.tsuriba-guide.com
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tide-api-package
+          path: release
+      - name: Verify release ZIP
+        working-directory: release
+        run: sha256sum -c function.zip.sha256
+      - uses: Azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Publish ZIP
+        uses: Azure/functions-action@c5060b3b8bb1ebbcb531abd00c822ecbaa8ea656 # v1
+        with:
+          app-name: func-tide-dashboard-dev
+          package: release/function.zip
+          scm-do-build-during-deployment: false
+          enable-oryx-build: false
+      - name: Check the public stations endpoint
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 15 "https://api.tsuriba-guide.com/api/v1/stations?check=${GITHUB_RUN_ID}-${attempt}" |
+              jq -e 'type == "array" and any(.[]; .station_code == "TK")' >/dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
