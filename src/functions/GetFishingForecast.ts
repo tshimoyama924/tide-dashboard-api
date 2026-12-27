@@ -504,7 +504,7 @@ export async function GetFishingForecast(
 
 app.http("GetFishingForecast", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     route: "v1/fishing-forecast",
     handler: GetFishingForecast,
 });

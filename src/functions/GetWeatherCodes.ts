@@ -138,6 +138,6 @@ export async function GetWeatherCodes(request: HttpRequest, context: InvocationC
 app.http("GetWeatherCodes", {
     route: "v1/weather-codes/{code?}",
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     handler: GetWeatherCodes,
 });
