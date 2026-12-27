@@ -134,14 +134,14 @@ export async function GetStations(request: HttpRequest, context: InvocationConte
 
 app.http("GetStations", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     handler: GetStations,
 });
 
 // Add versioned route: /api/v1/stations
 app.http("GetStationsV1", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     route: "v1/stations",
     handler: GetStations,
 });

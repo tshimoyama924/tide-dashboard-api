@@ -132,14 +132,14 @@ function serveDocs(): HttpResponseInit {
 
 app.http("GetOpenApiYaml", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     route: "v1/openapi.yaml",
     handler: serveOpenApi,
 });
 
 app.http("GetSwaggerDocs", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     route: "v1/docs",
     handler: serveDocs,
 });

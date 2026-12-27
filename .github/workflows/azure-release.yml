@@ -93,10 +93,11 @@ jobs:
           package: release/function.zip
           scm-do-build-during-deployment: false
           enable-oryx-build: false
-      - name: Check the public stations endpoint
+      - name: Verify unauthenticated requests fail and gateway remains available
         run: |
           for attempt in 1 2 3 4 5; do
-            if curl --fail --silent --show-error --max-time 15 "https://api.tsuriba-guide.com/api/v1/stations?check=${GITHUB_RUN_ID}-${attempt}" |
+            status="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' 'https://api.tsuriba-guide.com/api/v1/stations' || true)"
+            if [[ "$status" == "401" ]] && curl --fail --silent --show-error --max-time 15 -H 'Origin: https://tsuriba-tools-ui.pages.dev' 'https://tsuriba-tide-gateway-preview.tshimoyama924.workers.dev/api/v1/stations' |
               jq -e 'type == "array" and any(.[]; .station_code == "TK")' >/dev/null; then
               exit 0
             fi

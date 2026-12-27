@@ -226,7 +226,7 @@ export async function GetTides(request: HttpRequest, context: InvocationContext)
 
 app.http("GetTides", {
     methods: ["GET"],
-    authLevel: "anonymous",
+    authLevel: "function",
     route: "v1/tides",
     handler: GetTides,
 });
