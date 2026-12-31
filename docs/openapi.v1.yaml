@@ -334,6 +334,13 @@ paths:
             type: string
             format: date
           description: Target date (YYYY-MM-DD).
+        - in: query
+          name: include_wind
+          required: false
+          schema:
+            type: string
+            enum: ["1"]
+          description: Optional official JMA regional three-hour wind ranges. When omitted, no extra wind fetch and no wind_forecast field.
       responses:
         "401":
           description: Azure Functions origin requires a valid function key.
@@ -700,9 +707,67 @@ components:
       required:
         - date
         - weather
+    RegionalWindForecast:
+      type: object
+      description: JMA regional representative direction and maximum wind-speed category, not a spot observation or instantaneous gust. Null maximum with status available and minimum 20 means 20 or more.
+      required: [status, area_code, area_name, source_url, issued_at, valid_until, info_type, slots]
+      properties:
+        status:
+          type: string
+          enum: [available, outside_horizon, unavailable, busy, stale, invalid_data, no_data]
+        area_code:
+          type: string
+          nullable: true
+        area_name:
+          type: string
+          nullable: true
+        source_url:
+          type: string
+          format: uri
+        issued_at:
+          type: string
+          nullable: true
+          format: date-time
+        valid_until:
+          type: string
+          nullable: true
+          format: date-time
+        info_type:
+          type: string
+          nullable: true
+          enum: [発表, 訂正, null]
+        slots:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [start_at, end_at, direction, min_m_s, max_m_s, status]
+            properties:
+              start_at:
+                type: string
+                format: date-time
+              end_at:
+                type: string
+                format: date-time
+              direction:
+                type: string
+                nullable: true
+              min_m_s:
+                type: integer
+                nullable: true
+                enum: [0, 3, 6, 10, 15, 20, null]
+              max_m_s:
+                type: integer
+                nullable: true
+                enum: [2, 5, 9, 14, 19, null]
+              status:
+                type: string
+                enum: [available, missing]
     FishingForecastResponse:
       type: object
       properties:
+        wind_forecast:
+          $ref: "#/components/schemas/RegionalWindForecast"
         station:
           $ref: "#/components/schemas/Station"
         temperature:
