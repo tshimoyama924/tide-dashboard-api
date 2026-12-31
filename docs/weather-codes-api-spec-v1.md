@@ -7,7 +7,7 @@
 ## 2. エンドポイント
 - `GET /api/v1/weather-codes`
 - `GET /api/v1/weather-codes/{code}`
-  - 認証: anonymous
+  - 認証: function（Azure直アクセスは有効な関数キーが必要。ブラウザにキーを渡さない）
   - キャッシュ: `Cache-Control: public, max-age=86400`、ETag による 304 応答あり
 
 ## 3. 入力
@@ -52,4 +52,4 @@
 - 全件/単件とも同じ Blob を参照。ETag は Blob の ETag を使用。
 
 ## 8. バージョン
-- v1: 全件・単件取得を提供し、コード未定義時は 404 を返す。*** End Patch*** End Patch. Need fix trailing text to proper patch. Use apply_patch again. }**
+- v1: 全件・単件取得を提供し、コード未定義時は 404 を返す。

@@ -41,6 +41,8 @@ jobs:
           release_dir="$RUNNER_TEMP/tide-api-release"
           mkdir -p "$release_dir"
           cp -r host.json package.json package-lock.json dist "$release_dir/"
+          mkdir -p "$release_dir/docs"
+          cp docs/openapi.v1.yaml "$release_dir/docs/"
           cd "$release_dir"
           npm ci --omit=dev --ignore-scripts --no-audit
           # Azure runs Windows; never publish native dependencies built for Linux.
@@ -49,7 +51,7 @@ jobs:
             exit 1
           fi
           test -f dist/src/functions/GetFishingForecast.js
-          zip -qr "$GITHUB_WORKSPACE/function.zip" host.json package.json dist node_modules
+          zip -qr "$GITHUB_WORKSPACE/function.zip" host.json package.json dist node_modules docs/openapi.v1.yaml
           unzip -tq "$GITHUB_WORKSPACE/function.zip"
           cd "$GITHUB_WORKSPACE"
           sha256sum function.zip > function.zip.sha256

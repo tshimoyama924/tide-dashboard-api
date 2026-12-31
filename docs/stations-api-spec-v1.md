@@ -6,7 +6,7 @@
 
 ## 2. エンドポイント
 - `GET /api/v1/stations`
-  - 認証: anonymous
+  - 認証: function（Azure直アクセスは有効な関数キーが必要。ブラウザにキーを渡さない）
   - キャッシュ: `Cache-Control: public, max-age=86400`、ETag による 304 応答あり
 
 ## 3. 入力
@@ -50,3 +50,6 @@
 
 ## 8. バージョン
 - v1: フィールドは `station_code, name, office_code, area_code, area_name, forecast_area_code` を提供。
+
+## 第1段階・非公開候補
+現行の引数なし配列を保つ。単独 include_spots=1 のみ別オブジェクト {stations, fishing_spots, mapping_version} を返し、旧ETagを再利用しない。不正・重複値は400。詳細は [釣り場参照方式](fishing-spots-phase1.md)。

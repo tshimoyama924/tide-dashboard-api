@@ -239,3 +239,6 @@ JMA の天気予報 API では、**必ずしも細分化された area_code が�
 既存の `today`、`weekly`、`meta` は変更しない。
 
 検証: `npm run build && node --test tests/*.test.cjs`
+
+## 認証・第1段階非公開候補
+Azure Functions は function 認証。公開UIには既存Workerの2ルートのみ許可し、関数キーをUIへ渡さない。旧 station_code と date は変更なし。現行の temperature は日別予報値（temp_min/temp_max/area/report_datetime/kind、提供なしはnull）。候補では station_code または spot_id のいずれか一つと date を指定。spot_id のみ追加メタ情報、未定義はAzure404（Worker側400）、気象参照欠落503（Worker側502）、重複または同時指定400。詳細は [釣り場参照方式](fishing-spots-phase1.md) と [OpenAPI](openapi.v1.yaml)。
