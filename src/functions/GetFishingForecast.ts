@@ -2,6 +2,7 @@ import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 import { BlobServiceClient, RestError } from "@azure/storage-blob";
 import { ForecastTemperature, getForecastTemperature } from "../forecast-temperature";
 import { findSpot, spotTideMetadata, mappingVersion } from "../fishing-spots";
+import { getWindForecast, WindForecast } from "../wind-forecast";
 
 type Station = {
     station_code: string;
@@ -33,6 +34,7 @@ type FishingForecastResponse = {
     };
     date: string;
     temperature: ForecastTemperature | null;
+    wind_forecast?: WindForecast;
     tide: {
         hourly_cm: Array<number | null>;
         high: { time: string; height_cm: number }[];
@@ -425,6 +427,10 @@ export async function GetFishingForecast(
     }
     const stationCode = spot?.reference_station_code ?? requestedStation;
     const date = (request.query.get("date") || "").trim();
+    const windParams = request.query.getAll("include_wind");
+    if (windParams.length > 1 || (windParams.length === 1 && windParams[0] !== "1")) {
+        return { status: 400, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "invalid include_wind" } };
+    }
 
     if (!stationCode) {
         return { status: 400, jsonBody: { error: "station_code is required" } };
@@ -462,6 +468,7 @@ export async function GetFishingForecast(
         }
 
         // forecast
+        const windPromise = windParams.length ? getWindForecast(weatherStation.station_code, date) : undefined;
         const forecast = await fetchForecast(context, weatherStation.office_code);
         if (!forecast) {
             return { status: 502, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "Failed to fetch JMA forecast." } };
@@ -482,6 +489,7 @@ export async function GetFishingForecast(
                 forecast_area_code: station.forecast_area_code ?? null,
             },
             date,
+            ...(windPromise ? { wind_forecast: await windPromise } : {}),
             temperature: getForecastTemperature(forecast, weatherStation.office_code, weatherStation.station_code, date),
             tide: {
                 hourly_cm: spot ? Array.from({ length: 24 }, (_, i) => { const n = tideDay.hourly?.[i]; return typeof n === "number" && Number.isFinite(n) ? n : null; }) : tideDay.hourly ?? [],
@@ -508,7 +516,7 @@ export async function GetFishingForecast(
 
         return {
             status: 200,
-            headers: { "Content-Type": "application/json", "Cache-Control": CACHE_CONTROL_SUCCESS },
+            headers: { "Content-Type": "application/json", "Cache-Control": windParams.length ? "public, max-age=60" : CACHE_CONTROL_SUCCESS },
             jsonBody: response,
         };
     } catch (err) {

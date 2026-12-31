@@ -242,3 +242,11 @@ JMA の天気予報 API では、**必ずしも細分化された area_code が�
 
 ## 認証・第1段階非公開候補
 Azure Functions は function 認証。公開UIには既存Workerの2ルートのみ許可し、関数キーをUIへ渡さない。旧 station_code と date は変更なし。現行の temperature は日別予報値（temp_min/temp_max/area/report_datetime/kind、提供なしはnull）。候補では station_code または spot_id のいずれか一つと date を指定。spot_id のみ追加メタ情報、未定義はAzure404（Worker側400）、気象参照欠落503（Worker側502）、重複または同時指定400。詳細は [釣り場参照方式](fishing-spots-phase1.md) と [OpenAPI](openapi.v1.yaml)。
+
+## 第2段階・地域風予報（非公開候補）
+
+`include_wind=1` を明示した場合のみ任意フィールド `wind_forecast` を返却する。従来クエリはJSON、取得回数、キャッシュ契約とも不変。値・二重指定の不正は400。区域7種（既存17地点の一次細分区域）を固定し、釣り場は気象参照点の区域を使用。気象庁が発表する地域時系列予報の3時間枠・代表風向・最大風速の6階級をそのまま転載。0〜2、3〜5、6〜9、10〜14、15〜19、20以上 m/s（上限なしはnull）。風向なしと欠測を区別する。
+- JSONソース：`https://www.jma.go.jp/bosai/jmatile/data/wdist/VPFD/{区域コード}.json`。出典 [気象庁 地域時系列予報](https://www.jma.go.jp/bosai/wdist/timeseries.html)。JST当日・翌日、終了前の枠に限定。取得不能・古い発表・不正形式・対象外・予報なしは別statusで既存潮位/気象を維持。
+- 発表05/11/17 JST、その次回発表+30分で期限切れ。訂正は同一/より新しい発表を採用し、旧発表への逆戻りを拒否。キャッシュ区域単位10分以内、取得失敗60秒、期限切れ値を返さない。同一インスタンスの同一区域を共有し、未キャッシュの異なる区域は暫定2件まで。3件目は待機・再試行せず busy を返す（全インスタンス共通の上限ではない）。最大64KiB、4.5秒で中止。Workerの既存認証/レート制限保持、opt-inのみ別cache key・60秒TTL。外部取得追加は最大7区域の必要分、インスタンス間で完全共有する保証なし。
+- 状態 `available`, `outside_horizon`, `unavailable`, `busy`, `stale`, `invalid_data`, `no_data`、区間別 `available`/`missing`。欠測補間なし、平均/瞬間風速に換算しない。源データ仕様変更時は表示停止。
+- UIの風予報チェックは初期OFF。UIは発表時刻、区域名、対象時間、m/s、出典・転載・現地の実測/安全判断ではない注意を表示。旧Workerの400時は風パラメータ除去で1回のみ既存取得を試し、429/その他では再試行しない。
