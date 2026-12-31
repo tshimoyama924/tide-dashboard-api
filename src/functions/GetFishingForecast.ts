@@ -1,6 +1,7 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { BlobServiceClient, RestError } from "@azure/storage-blob";
 import { ForecastTemperature, getForecastTemperature } from "../forecast-temperature";
+import { findSpot, spotTideMetadata, mappingVersion } from "../fishing-spots";
 
 type Station = {
     station_code: string;
@@ -21,6 +22,7 @@ type TideYear = {
 };
 
 type FishingForecastResponse = {
+    fishing_spot?: { spot_id: string; name: string; waterbody: string; mapping_version: string };
     station: {
         station_code: string;
         name: string;
@@ -35,7 +37,7 @@ type FishingForecastResponse = {
         hourly_cm: Array<number | null>;
         high: { time: string; height_cm: number }[];
         low: { time: string; height_cm: number }[];
-        meta: { source: "JMA"; year: number; dataVersion: string };
+        meta: { source: "JMA"; year: number; dataVersion: string } & Partial<ReturnType<typeof spotTideMetadata>>;
     };
     today: {
         weather: { code: string | null; text_ja: string | null; icon: string | null };
@@ -53,6 +55,7 @@ type FishingForecastResponse = {
     }>;
     meta: {
         forecast_source: "JMA";
+        weather_reference?: { office_code: string; area_code: string; area_name?: string; source_url: string; temperature_reference_station_code: string; forecast_area_code: string | null; selected_daily_weather_area_code: string | null; selected_pop_area_code: string | null };
         forecast_report_datetime: string | null;
         weekly_temp_area?: { name: string; code: string } | null;
         used_area_code?: string | null;
@@ -205,13 +208,13 @@ function getAreaMeta(entry: any): { code: string | null; name: string | null } {
     return { code: code !== undefined && code !== null ? String(code) : null, name: name !== undefined && name !== null ? String(name) : null };
 }
 
-function selectAreaByCodes(areas: any[], codes: Array<string | null | undefined>): { area?: any; used?: string } {
+function selectAreaByCodes(areas: any[], codes: Array<string | null | undefined>, allowFallback = true): { area?: any; used?: string } {
     const tryCodes = codes.filter((c): c is string => Boolean(c));
     for (const code of tryCodes) {
         const hit = areas.find((a: any) => getAreaMeta(a).code === code);
         if (hit) return { area: hit, used: code };
     }
-    if (areas.length > 0) return { area: areas[0], used: undefined };
+    if (allowFallback && areas.length > 0) return { area: areas[0], used: undefined };
     return { area: undefined, used: undefined };
 }
 
@@ -233,7 +236,8 @@ function buildToday(
     forecast: any,
     date: string,
     areaCode: string,
-    forecastAreaCode?: string | null
+    forecastAreaCode?: string | null,
+    strict = false
 ): { today: FishingForecastResponse["today"]; usedAreaCode?: string | null; usedPopAreaCode?: string | null } {
     const timeSeries = getArray(forecast?.[0]?.timeSeries ?? forecast?.timeSeries);
     const weatherSeries = timeSeries.find((ts: any) => {
@@ -263,7 +267,7 @@ function buildToday(
 
     if (weatherSeries) {
         const areas = pickAreas(weatherSeries);
-        const { area, used } = selectAreaByCodes(areas, [areaCode, forecastAreaCode]);
+        const { area, used } = selectAreaByCodes(areas, [areaCode, forecastAreaCode], !strict);
         usedAreaCode = used ?? null;
         const timeDefines: string[] = getArray(weatherSeries.timeDefines);
         const idx = timeDefines.findIndex((t) => toDatePart(t) === date);
@@ -284,7 +288,7 @@ function buildToday(
 
     if (popSeries) {
         const areas = pickAreas(popSeries);
-        const { area, used } = selectAreaByCodes(areas, [areaCode, forecastAreaCode]);
+        const { area, used } = selectAreaByCodes(areas, [areaCode, forecastAreaCode], !strict);
         usedPopAreaCode = used ?? null;
         const timeDefines: string[] = getArray(popSeries.timeDefines);
         const pops = getArray(area?.pops || area?.["pops"] || area?.ポップス);
@@ -410,7 +414,16 @@ export async function GetFishingForecast(
     context: InvocationContext
 ): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
-    const stationCode = (request.query.get("station_code") || "").trim().toUpperCase();
+    const requestedStation = (request.query.get("station_code") || "").trim().toUpperCase();
+    const spotId = request.query.get("spot_id");
+    if (spotId !== null && (request.query.has("station_code") || request.query.getAll("spot_id").length !== 1)) {
+        return { status: 400, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "specify either station_code or spot_id" } };
+    }
+    const spot = spotId === null ? undefined : findSpot(spotId);
+    if (spotId !== null && !spot) {
+        return { status: 404, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "spot_id is not defined in master" } };
+    }
+    const stationCode = spot?.reference_station_code ?? requestedStation;
     const date = (request.query.get("date") || "").trim();
 
     if (!stationCode) {
@@ -434,6 +447,9 @@ export async function GetFishingForecast(
             return { status: 404, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "station_code is not defined in master" } };
         }
 
+        const weatherStation = spot ? stations.find(s => s.station_code === spot.weather_reference_station_code) : station;
+        if (!weatherStation) return { status: 503, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "Weather reference not available." } };
+
         // tide
         const year = parseInt(date.slice(0, 4), 10);
         const tideYear = await getTideYear(context, year, stationCode);
@@ -446,16 +462,17 @@ export async function GetFishingForecast(
         }
 
         // forecast
-        const forecast = await fetchForecast(context, station.office_code);
+        const forecast = await fetchForecast(context, weatherStation.office_code);
         if (!forecast) {
             return { status: 502, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "Failed to fetch JMA forecast." } };
         }
 
-        const { today, usedAreaCode, usedPopAreaCode } = buildToday(forecast, date, station.area_code, station.forecast_area_code ?? undefined);
-        const { weekly, weeklyTempArea } = buildWeekly(forecast, station.office_code);
+        const { today, usedAreaCode, usedPopAreaCode } = buildToday(forecast, date, weatherStation.area_code, weatherStation.forecast_area_code ?? undefined, !!spot);
+        const { weekly, weeklyTempArea } = buildWeekly(forecast, weatherStation.office_code);
         const reportDatetime = forecast?.[0]?.reportDatetime || forecast?.[0]?.reportdatetime || forecast?.reportDatetime || null;
 
         const response: FishingForecastResponse = {
+            ...(spot ? { fishing_spot: { spot_id: spot.spot_id, name: spot.name, waterbody: spot.waterbody, mapping_version: mappingVersion } } : {}),
             station: {
                 station_code: station.station_code,
                 name: station.name,
@@ -465,21 +482,23 @@ export async function GetFishingForecast(
                 forecast_area_code: station.forecast_area_code ?? null,
             },
             date,
-            temperature: getForecastTemperature(forecast, station.office_code, station.station_code, date),
+            temperature: getForecastTemperature(forecast, weatherStation.office_code, weatherStation.station_code, date),
             tide: {
-                hourly_cm: tideDay.hourly ?? [],
+                hourly_cm: spot ? Array.from({ length: 24 }, (_, i) => { const n = tideDay.hourly?.[i]; return typeof n === "number" && Number.isFinite(n) ? n : null; }) : tideDay.hourly ?? [],
                 high: (tideDay.highTides ?? []).map((h) => ({ time: h.time, height_cm: h.heightCm })),
                 low: (tideDay.lowTides ?? []).map((l) => ({ time: l.time, height_cm: l.heightCm })),
                 meta: {
                     source: "JMA",
                     year: tideYear.year ?? year,
                     dataVersion: String(tideYear.meta?.dataVersion ?? tideYear.year ?? year),
+                    ...(spot ? spotTideMetadata(station, year) : {}),
                 },
             },
             today,
             weekly,
             meta: {
                 forecast_source: "JMA",
+                ...(spot ? { weather_reference: { office_code: weatherStation.office_code, area_code: weatherStation.area_code, area_name: weatherStation.area_name, source_url: "https://www.jma.go.jp/bosai/forecast/", temperature_reference_station_code: weatherStation.station_code, forecast_area_code: weatherStation.forecast_area_code ?? null, selected_daily_weather_area_code: usedAreaCode ?? null, selected_pop_area_code: usedPopAreaCode ?? null } } : {}),
                 forecast_report_datetime: reportDatetime ?? null,
                 weekly_temp_area: weeklyTempArea ?? undefined,
                 used_area_code: usedAreaCode ?? null,

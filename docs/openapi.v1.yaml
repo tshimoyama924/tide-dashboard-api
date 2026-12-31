@@ -3,17 +3,31 @@ info:
   title: Tide Dashboard API
   version: "1.0.0"
   description: >
-    Public endpoints for tide, weather, and fishing forecast data.
-    Base path is /api/v1 on Azure Functions.
+    Azure Functions origin API. Every HTTP function requires a function key.
+    Public UI uses the protected Cloudflare Worker for stations and fishing-forecast only;
+    browsers must not receive the function key. Phase 1 options are a proposed, non-deployed contract.
 servers:
   - url: https://api.tsuriba-guide.com
-    description: Production (replace with http://localhost:7071 for local testing)
+    description: Azure origin (requires function key; not the UI gateway)
+security:
+  - FunctionKey: []
 paths:
   /api/v1/stations:
     get:
       summary: List stations
-      description: Returns the station master. Cached for one day with ETag-based 304 responses.
+      description: Without include_spots, the legacy array is returned with existing ETag behavior.
+        Phase 1 opt-in returns a separate object and does not reuse the legacy ETag.
+      parameters:
+        - in: query
+          name: include_spots
+          required: false
+          schema:
+            type: string
+            enum: ["1"]
+          description: Single explicit opt-in. Omit for legacy response; other or repeated values rejected.
       responses:
+        "401":
+          description: Azure Functions origin requires a valid function key.
         "200":
           description: Station list.
           headers:
@@ -28,9 +42,11 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Station"
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/Station"
+                  - $ref: "#/components/schemas/SpotDiscovery"
               example:
                 - station_code: CS
                   name: 銚子漁港
@@ -48,6 +64,12 @@ paths:
             ETag:
               schema:
                 type: string
+        "400":
+          description: Invalid or repeated include_spots parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "500":
           description: "Stations master could not be loaded. Cache-Control: no-store."
           headers:
@@ -83,6 +105,8 @@ paths:
             format: date
           description: Target date (YYYY-MM-DD).
       responses:
+        "401":
+          description: Azure Functions origin requires a valid function key.
         "200":
           description: Tide data found.
           headers:
@@ -152,6 +176,8 @@ paths:
       summary: List weather codes
       description: Returns the full weather code map. Cached for one day with shared ETag.
       responses:
+        "401":
+          description: Azure Functions origin requires a valid function key.
         "200":
           description: Weather codes map.
           headers:
@@ -215,6 +241,8 @@ paths:
             type: string
           description: Weather code (e.g., 201).
       responses:
+        "401":
+          description: Azure Functions origin requires a valid function key.
         "200":
           description: Weather code found.
           headers:
@@ -282,14 +310,23 @@ paths:
       summary: Fishing forecast (orchestrator)
       description: >
         Combines station master, tide data, and JMA short/weekly forecasts for the requested station and date.
-        Cached for 10 minutes.
+        Phase 1: exactly one of station_code (legacy) and spot_id (reference station mode) is required; do not send both.
+        Azure cached for 10 minutes; the protected Worker keeps its existing shorter forecast cache.
+        Unknown spot_id returns 404 at Azure and 400 at the Worker allowlist.
       parameters:
         - in: query
           name: station_code
-          required: true
+          required: false
           schema:
             type: string
-          description: Station code defined in stations.json.
+          description: Legacy station code defined in stations.json, mutually exclusive with spot_id.
+        - in: query
+          name: spot_id
+          required: false
+          schema:
+            type: string
+            enum: [kemigawahama-east, wakasu, daikoku, honmoku]
+          description: Phase 1 explicit fishing spot reference, mutually exclusive with station_code.
         - in: query
           name: date
           required: true
@@ -298,6 +335,8 @@ paths:
             format: date
           description: Target date (YYYY-MM-DD).
       responses:
+        "401":
+          description: Azure Functions origin requires a valid function key.
         "200":
           description: Forecast assembled successfully.
           headers:
@@ -308,7 +347,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FishingForecastResponse"
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/FishingForecastResponse"
+                      - not:
+                          required: [fishing_spot]
+                  - $ref: "#/components/schemas/SpotForecastResponse"
         "400":
           description: Validation error (missing/invalid station_code or date).
           content:
@@ -322,6 +366,12 @@ paths:
               schema:
                 type: string
                 example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: "Spot weather reference missing. Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -352,7 +402,111 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
 
 components:
+  securitySchemes:
+    FunctionKey:
+      type: apiKey
+      in: header
+      name: x-functions-key
+      description: Azure origin function key, only held by authorized server-side clients.
   schemas:
+    FishingSpot:
+      type: object
+      required: [spot_id, name, waterbody, reference_station_code, weather_reference_station_code, location_source, mapping_basis]
+      properties:
+        spot_id: {type: string}
+        name: {type: string}
+        waterbody: {type: string}
+        reference_station_code: {type: string}
+        weather_reference_station_code: {type: string}
+        location_source: {type: string, format: uri}
+        mapping_basis: {type: string}
+    SpotDiscovery:
+      type: object
+      required: [stations, fishing_spots, mapping_version]
+      properties:
+        stations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Station"
+        fishing_spots:
+          type: array
+          items:
+            $ref: "#/components/schemas/FishingSpot"
+        mapping_version: {type: string}
+    SpotForecastResponse:
+      allOf:
+        - $ref: "#/components/schemas/FishingForecastResponse"
+        - type: object
+          required: [fishing_spot, tide, meta]
+          properties:
+            fishing_spot:
+              type: object
+              required: [spot_id, name, waterbody, mapping_version]
+              properties:
+                spot_id: {type: string}
+                name: {type: string}
+                waterbody: {type: string}
+                mapping_version: {type: string}
+            tide:
+              type: object
+              required: [meta]
+              properties:
+                meta:
+                  type: object
+                  required: [method, reference_station, datum, time_zone, source_url, processing, mapping_version, limitations, verified_scope]
+                  properties:
+                    method: {type: string, enum: [reference_station]}
+                    reference_station:
+                      type: object
+                      required: [station_code, name]
+                      properties:
+                        station_code: {type: string}
+                        name: {type: string}
+                    datum:
+                      type: object
+                      required: [type, station_code, year, unit]
+                      properties:
+                        type: {type: string, enum: [JMA_tide_table_datum]}
+                        station_code: {type: string}
+                        year: {type: integer}
+                        unit: {type: string, enum: [cm]}
+                    time_zone: {type: string, enum: [Asia/Tokyo]}
+                    source_url: {type: string, format: uri}
+                    processing: {type: string}
+                    mapping_version: {type: string}
+                    limitations: {type: string}
+                    verified_scope: {type: string, enum: [reference_prediction_only]}
+            meta:
+              type: object
+              required: [weather_reference]
+              properties:
+                weather_reference:
+                  type: object
+                  required: [office_code, area_code, source_url, temperature_reference_station_code, forecast_area_code, selected_daily_weather_area_code, selected_pop_area_code]
+                  properties:
+                    office_code: {type: string}
+                    area_code: {type: string}
+                    area_name: {type: string, nullable: true}
+                    source_url: {type: string, format: uri}
+                    temperature_reference_station_code: {type: string}
+                    forecast_area_code: {type: string, nullable: true}
+                    selected_daily_weather_area_code: {type: string, nullable: true}
+                    selected_pop_area_code: {type: string, nullable: true}
+    ForecastTemperature:
+      type: object
+      nullable: true
+      required: [temp_min, temp_max, area, report_datetime, kind]
+      properties:
+        temp_min: {type: number, nullable: true}
+        temp_max: {type: number, nullable: true}
+        area:
+          type: object
+          required: [code, name]
+          properties:
+            code: {type: string}
+            name: {type: string}
+        report_datetime: {type: string, format: date-time}
+        kind: {type: string, enum: [short, weekly]}
     Station:
       type: object
       properties:
@@ -551,6 +705,8 @@ components:
       properties:
         station:
           $ref: "#/components/schemas/Station"
+        temperature:
+          $ref: "#/components/schemas/ForecastTemperature"
         date:
           type: string
           format: date

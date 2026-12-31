@@ -10,7 +10,7 @@ Web / モバイル / 将来のアプリから共通利用できることを前�
 
 ### 港・釣り場マスター
 GET /api/v1/stations  
-登録されている港・釣り場マスターを返す。
+登録済みの参照観測地点マスターを返す。
 
 ---
 
@@ -105,3 +105,6 @@ docs/fishing-forecast-api-spec-v1.md
 
 本リポジトリは UI に依存しないバックエンド基盤であり、
 釣り場ガイドサイト、ダッシュボード、将来のスマホアプリからの利用を想定している。
+
+## 本番認証と設計
+Azure originのHTTP functionsはfunction認証。UIは既存の保護付きWorkerを利用し、クライアントにキーを渡さない。今回の釣り場単位方式は非公開候補。詳しくは [システム設計](docs/system-design.md)、[釣り場参照方式](docs/fishing-spots-phase1.md) を参照。

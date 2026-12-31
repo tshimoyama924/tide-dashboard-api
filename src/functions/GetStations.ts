@@ -2,6 +2,7 @@ import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 import { BlobServiceClient } from "@azure/storage-blob";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fishingSpots, mappingVersion } from "../fishing-spots";
 
 const DEFAULT_CONTAINER = "master";
 const DEFAULT_BLOB_NAME = "stations.json";
@@ -73,10 +74,14 @@ export async function GetStations(request: HttpRequest, context: InvocationConte
 
     try {
         const ifNoneMatch = request.headers.get("if-none-match");
+        const includeSpots = request.query.get("include_spots") === "1";
+        if (request.query.has("include_spots") && (!includeSpots || request.query.getAll("include_spots").length !== 1)) {
+            return { status: 400, headers: { "Cache-Control": "no-store" }, jsonBody: { error: "invalid include_spots" } };
+        }
 
         // Serve from cache if already loaded
         if (
-            stationsCache.data &&
+            !includeSpots && stationsCache.data &&
             stationsCache.etag &&
             ifNoneMatch &&
             normalizeEtag(ifNoneMatch) === normalizeEtag(stationsCache.etag)
@@ -118,9 +123,11 @@ export async function GetStations(request: HttpRequest, context: InvocationConte
             headers: {
                 "Content-Type": "application/json",
                 "Cache-Control": CACHE_CONTROL,
-                ...(stationsCache.etag ? { ETag: stationsCache.etag } : {}),
+                ...(!includeSpots && stationsCache.etag ? { ETag: stationsCache.etag } : {}),
             },
-            jsonBody: stations,
+            jsonBody: includeSpots ? { stations, fishing_spots: fishingSpots.filter(spot =>
+                stations.some(s => s.station_code === spot.reference_station_code) &&
+                stations.some(s => s.station_code === spot.weather_reference_station_code)), mapping_version: mappingVersion } : stations,
         };
     } catch (err) {
         context.log(`Error loading stations: ${err}`);

@@ -10,7 +10,7 @@
 
 GET /api/v1/tides
 
-* 認証: anonymous
+* 認証: function（Azure直アクセスは有効な関数キーが必要。ブラウザにキーを渡さない）
 * キャッシュ:
 
   * Cache-Control: public, max-age=86400
